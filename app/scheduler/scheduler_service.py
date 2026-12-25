@@ -1,0 +1,80 @@
+﻿from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from app.services.monitoring_service import run_weather_monitoring
+from app.services.morning_forecast_service import run_morning_forecasts
+
+
+scheduler = AsyncIOScheduler(timezone="UTC")
+
+
+async def scheduled_weather_monitoring():
+    print("\n[SkyAlert AI] Hourly monitoring started.")
+
+    result = await run_weather_monitoring()
+
+    print("[SkyAlert AI] Hourly monitoring completed.")
+    print(f"Locations checked: {result['locations_checked']}")
+    print(f"Alerts detected: {result['alerts_detected']}")
+    print(f"Alerts saved: {result['alerts_saved']}")
+    print(f"Errors: {len(result['errors'])}")
+
+    if result["errors"]:
+        for error in result["errors"]:
+            print(error)
+
+
+async def scheduled_morning_forecast_check():
+    print("\n[SkyAlert AI] Checking morning forecast schedule...")
+
+    result = await run_morning_forecasts()
+
+    if result["forecasts_due"] > 0 or result["errors"]:
+        print("[SkyAlert AI] Morning forecast check completed.")
+        print(f"Locations checked: {result['locations_checked']}")
+        print(f"Forecasts generated: {result['forecasts_generated']}")
+        print(f"Already generated: {result['already_generated']}")
+        print(f"Errors: {len(result['errors'])}")
+
+        if result["errors"]:
+            for error in result["errors"]:
+                print(error)
+
+
+def start_scheduler():
+    if scheduler.running:
+        print("[SkyAlert AI] Scheduler is already running.")
+        return
+
+    scheduler.add_job(
+        scheduled_weather_monitoring,
+        trigger=CronTrigger(minute=0),
+        id="hourly_weather_monitoring",
+        name="Hourly Weather Monitoring",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True
+    )
+
+    scheduler.add_job(
+        scheduled_morning_forecast_check,
+        trigger=CronTrigger(minute="*"),
+        id="daily_morning_forecast_check",
+        name="Daily Morning Forecast Check",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True
+    )
+
+    scheduler.start()
+
+    print("[SkyAlert AI] Scheduler started successfully.")
+    print("[SkyAlert AI] Hourly weather monitoring: enabled.")
+    print("[SkyAlert AI] Local morning forecast: 7:00 AM.")
+    print("[SkyAlert AI] Morning schedule check: every minute.")
+
+
+def stop_scheduler():
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
+        print("[SkyAlert AI] Scheduler stopped.")

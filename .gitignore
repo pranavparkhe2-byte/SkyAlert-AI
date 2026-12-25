@@ -1,0 +1,34 @@
+.env
+.env.*
+!.env.example
+
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+backups/
+logs/
+
+*.dump
+*.backup
+*.sqlite
+*.db
+
+.vscode/
+.idea/
+
+# Local maintenance scripts
+/reset_test_password.py
+/reset_user_a.py
+/reset_user_b.py
+/check_user_locations.py
+
+# Backup and potentially destructive tests
+*_backup.py
+/test_user_isolation.py
+
+# Old source backups
+*_before_*.py
