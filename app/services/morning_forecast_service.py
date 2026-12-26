@@ -6,9 +6,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database.connection import engine
-from app.database.models import MonitoredLocation, MorningForecastLog
+from app.database.models import (
+    MonitoredLocation,
+    MorningForecastLog,
+    NotificationLog,
+    NotificationPreference,
+    TelegramUser,
+    UserLocation,
+)
 from app.services.weather_service import get_weather
 from app.services.weather_formatter import format_forecast
+from app.services.telegram_notification_service import (
+    deliver_morning_forecast_to_subscribers,
+)
 
 
 async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
@@ -27,7 +37,7 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
                 "country": item.country,
                 "latitude": item.latitude,
                 "longitude": item.longitude,
-                "timezone": item.timezone
+                "timezone": item.timezone,
             }
             for item in locations
         ]
@@ -38,7 +48,13 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
         "forecasts_generated": 0,
         "already_generated": 0,
         "not_due": 0,
-        "errors": []
+        "telegram": {
+            "eligible_users": 0,
+            "sent": 0,
+            "failed": 0,
+            "skipped": 0,
+        },
+        "errors": [],
     }
 
     for location in location_data:
@@ -48,22 +64,46 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
             local_now = datetime.now(
                 ZoneInfo(location["timezone"])
             )
-
-            if not force and local_now.hour != 7:
-                summary["not_due"] += 1
-                continue
-
             forecast_date = local_now.date()
+            current_time = local_now.strftime("%H:%M")
 
             with Session(engine) as session:
+                due_user_ids = session.scalars(
+                    select(TelegramUser.user_id)
+                    .join(
+                        UserLocation,
+                        UserLocation.user_id == TelegramUser.user_id,
+                    )
+                    .join(
+                        NotificationPreference,
+                        NotificationPreference.user_id == TelegramUser.user_id,
+                    )
+                    .where(
+                        UserLocation.location_id == location["id"],
+                        UserLocation.is_active.is_(True),
+                        TelegramUser.is_active.is_(True),
+                        TelegramUser.user_id.is_not(None),
+                        NotificationPreference.morning_forecast.is_(True),
+                        NotificationPreference.morning_time <= current_time,
+                    )
+                ).all()
+
+                due_user_ids = set(due_user_ids)
+
                 existing = session.scalar(
                     select(MorningForecastLog).where(
                         MorningForecastLog.location_id == location["id"],
-                        MorningForecastLog.forecast_date == forecast_date
+                        MorningForecastLog.forecast_date == forecast_date,
                     )
                 )
 
-            if existing:
+            legacy_due = force or local_now.hour == 7
+
+            if not force and not due_user_ids and not legacy_due:
+                summary["not_due"] += 1
+                continue
+
+            if existing and not due_user_ids:
                 summary["already_generated"] += 1
                 continue
 
@@ -72,43 +112,79 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
             weather = await get_weather(
                 location["latitude"],
                 location["longitude"],
-                location["timezone"]
+                location["timezone"],
             )
 
             message = format_forecast(
                 location["name"],
                 location["country"],
-                weather
+                weather,
             )
 
             print("\n" + "=" * 55)
-            print(f"MORNING FORECAST: {location['name']}, {location['country']}")
-            print(f"Local time: {local_now.strftime('%Y-%m-%d %H:%M %Z')}")
+            print(
+                f"MORNING FORECAST: "
+                f"{location['name']}, {location['country']}"
+            )
+            print(
+                f"Local time: "
+                f"{local_now.strftime('%Y-%m-%d %H:%M %Z')}"
+            )
             print(message)
             print("=" * 55)
 
-            if not dry_run:
+            forecast_log_id = existing.id if existing else None
+
+            if not dry_run and forecast_log_id is None:
                 try:
                     with Session(engine) as session:
                         record = MorningForecastLog(
                             location_id=location["id"],
-                            forecast_date=forecast_date
+                            forecast_date=forecast_date,
                         )
                         session.add(record)
                         session.commit()
+                        session.refresh(record)
+                        forecast_log_id = record.id
 
                     summary["forecasts_generated"] += 1
 
                 except IntegrityError:
+                    with Session(engine) as session:
+                        record = session.scalar(
+                            select(MorningForecastLog).where(
+                                MorningForecastLog.location_id == location["id"],
+                                MorningForecastLog.forecast_date == forecast_date,
+                            )
+                        )
+                        forecast_log_id = record.id if record else None
+
+                    if forecast_log_id is None:
+                        raise
+
                     summary["already_generated"] += 1
 
-            else:
+            elif existing:
+                summary["already_generated"] += 1
+
+            elif dry_run:
                 summary["forecasts_generated"] += 1
+
+            if not dry_run and due_user_ids and forecast_log_id is not None:
+                delivery_summary = await deliver_morning_forecast_to_subscribers(
+                    location_id=location["id"],
+                    morning_forecast_log_id=forecast_log_id,
+                    message=message,
+                    eligible_user_ids=due_user_ids,
+                )
+
+                for key in summary["telegram"]:
+                    summary["telegram"][key] += delivery_summary.get(key, 0)
 
         except Exception as error:
             summary["errors"].append({
                 "location": location["name"],
-                "error": str(error)
+                "error": str(error),
             })
 
     return summary

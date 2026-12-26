@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Date,
     UniqueConstraint,
+    text,
     JSON,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -236,6 +237,10 @@ class NotificationLog(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     alert_id: Mapped[int | None] = mapped_column(ForeignKey("weather_alerts.id", ondelete="SET NULL"), nullable=True)
+    morning_forecast_log_id: Mapped[int | None] = mapped_column(
+        ForeignKey("morning_forecast_logs.id", ondelete="CASCADE"),
+        nullable=True,
+    )
 
     channel: Mapped[str] = mapped_column(String(30), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
@@ -257,6 +262,14 @@ class NotificationLog(Base):
             "alert_id",
             "channel",
             name="uq_notification_user_alert_channel",
+        ),
+        Index(
+            "uq_notification_user_morning_forecast_channel",
+            "user_id",
+            "morning_forecast_log_id",
+            "channel",
+            unique=True,
+            postgresql_where=text("morning_forecast_log_id IS NOT NULL"),
         ),
     )
 
