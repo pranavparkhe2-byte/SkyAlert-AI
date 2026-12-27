@@ -1,5 +1,3 @@
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI, HTTPException, Query
 
 from app.services.geocoding_service import search_location
@@ -13,28 +11,10 @@ from app.api.preferences import router as preferences_router
 from app.api.telegram import router as telegram_router
 from app.api.admin import router as admin_router
 
-from app.scheduler.scheduler_service import (
-    start_scheduler,
-    stop_scheduler
-)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    print("[SkyAlert AI] Starting application...")
-    start_scheduler()
-
-    yield
-
-    print("[SkyAlert AI] Shutting down application...")
-    stop_scheduler()
-
-
 app = FastAPI(
     title="SkyAlert AI",
     description="Global Weather Intelligence Platform with Telegram Integration",
-    version="1.0.0",
-    lifespan=lifespan
+    version="1.0.0"
 )
 
 app.include_router(command_router)

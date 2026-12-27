@@ -78,8 +78,10 @@ def test_scheduler_registers_correct_jobs(monkeypatch):
     hourly_job = jobs["hourly_weather_monitoring"]
     morning_job = jobs["daily_morning_forecast_check"]
 
-    assert hourly_job["func"] == scheduler_service.scheduled_weather_monitoring
-    assert morning_job["func"] == scheduler_service.scheduled_morning_forecast_check
+    assert hourly_job["func"] == scheduler_service._run_tracked
+    assert hourly_job["args"] == [scheduler_service.scheduled_weather_monitoring]
+    assert morning_job["func"] == scheduler_service._run_tracked
+    assert morning_job["args"] == [scheduler_service.scheduled_morning_forecast_check]
 
     assert hourly_job["max_instances"] == 1
     assert morning_job["max_instances"] == 1

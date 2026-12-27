@@ -1,4 +1,6 @@
-﻿from apscheduler.schedulers.asyncio import AsyncIOScheduler
+﻿import asyncio
+
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 
 from app.services.monitoring_service import run_weather_monitoring
@@ -6,6 +8,21 @@ from app.services.morning_forecast_service import run_morning_forecasts
 
 
 scheduler = AsyncIOScheduler(timezone="UTC")
+
+_active_jobs: set[asyncio.Task] = set()
+
+
+async def _run_tracked(job):
+    task = asyncio.current_task()
+
+    if task is not None:
+        _active_jobs.add(task)
+
+    try:
+        await job()
+    finally:
+        if task is not None:
+            _active_jobs.discard(task)
 
 
 async def scheduled_weather_monitoring():
@@ -47,23 +64,25 @@ def start_scheduler():
         return
 
     scheduler.add_job(
-        scheduled_weather_monitoring,
+        _run_tracked,
+        args=[scheduled_weather_monitoring],
         trigger=CronTrigger(minute=0),
         id="hourly_weather_monitoring",
         name="Hourly Weather Monitoring",
         replace_existing=True,
         max_instances=1,
-        coalesce=True
+        coalesce=True,
     )
 
     scheduler.add_job(
-        scheduled_morning_forecast_check,
+        _run_tracked,
+        args=[scheduled_morning_forecast_check],
         trigger=CronTrigger(minute="*"),
         id="daily_morning_forecast_check",
         name="Daily Morning Forecast Check",
         replace_existing=True,
         max_instances=1,
-        coalesce=True
+        coalesce=True,
     )
 
     scheduler.start()
@@ -74,7 +93,41 @@ def start_scheduler():
     print("[SkyAlert AI] Morning schedule check: every minute.")
 
 
+async def stop_scheduler_gracefully():
+    if not scheduler.running:
+        return
+
+    print("[SkyAlert AI] Pausing scheduler...")
+    scheduler.pause()
+
+    # Allow already-dispatched coroutine jobs to start and register.
+    await asyncio.sleep(0)
+
+    while _active_jobs:
+        running_jobs = tuple(_active_jobs)
+
+        print(
+            f"[SkyAlert AI] Waiting for {len(running_jobs)} active job(s)..."
+        )
+
+        await asyncio.gather(
+            *running_jobs,
+            return_exceptions=True,
+        )
+
+    print("[SkyAlert AI] All tracked jobs have finished.")
+
+    scheduler.shutdown(wait=False)
+
+    # AsyncIOScheduler schedules its shutdown callback on the event loop.
+    while scheduler.running:
+        await asyncio.sleep(0.01)
+
+    print("[SkyAlert AI] Scheduler stopped gracefully.")
+
+
 def stop_scheduler():
+    """Immediate shutdown retained for compatibility with existing tests."""
     if scheduler.running:
         scheduler.shutdown(wait=False)
         print("[SkyAlert AI] Scheduler stopped.")
