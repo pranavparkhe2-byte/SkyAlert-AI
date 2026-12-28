@@ -153,13 +153,13 @@ async def test_weather_monitoring_end_to_end(
     assert first_result["locations_checked"] == 1
     assert first_result["alerts_detected"] == 1
     assert first_result["alerts_saved"] == 1
-    assert first_result["notifications_sent"] == 1
-    assert first_result["notifications_failed"] == 0
+    assert first_result["notifications_queued"] == 1
+    assert first_result["notifications_skipped"] == 0
     assert first_result["errors"] == []
 
-    assert len(sent_messages) == 1
-    assert sent_messages[0]["chat_id"] == 987654321
-    assert "90%" in sent_messages[0]["message"]
+    assert len(sent_messages) == 0
+    # Telegram delivery is handled by the independent retry worker.
+    # Message content is stored in the notification queue.
 
     with Session(test_engine) as session:
         alerts = session.scalars(
@@ -174,7 +174,7 @@ async def test_weather_monitoring_end_to_end(
         assert alerts[0].alert_type == "rain"
 
         assert len(logs) == 1
-        assert logs[0].status == "sent"
+        assert logs[0].status == "pending"
         assert logs[0].channel == "telegram"
         assert logs[0].user_id == setup_test_data["user_id"]
 
@@ -186,11 +186,11 @@ async def test_weather_monitoring_end_to_end(
     assert second_result["locations_checked"] == 1
     assert second_result["alerts_detected"] == 1
     assert second_result["alerts_saved"] == 0
-    assert second_result["notifications_sent"] == 0
+    assert second_result["notifications_queued"] == 0
     assert second_result["notifications_skipped"] == 1
     assert second_result["errors"] == []
 
-    assert len(sent_messages) == 1
+    assert len(sent_messages) == 0
 
     with Session(test_engine) as session:
         alerts = session.scalars(
@@ -259,8 +259,8 @@ async def test_telegram_delivery_failure_is_logged(
     assert result["locations_checked"] == 1
     assert result["alerts_detected"] == 1
     assert result["alerts_saved"] == 1
-    assert result["notifications_sent"] == 0
-    assert result["notifications_failed"] == 1
+    assert result["notifications_queued"] == 1
+    assert result["notifications_skipped"] == 0
     assert result["errors"] == []
 
     with Session(test_engine) as session:
@@ -276,9 +276,9 @@ async def test_telegram_delivery_failure_is_logged(
         assert alerts[0].alert_type == "rain"
 
         assert len(logs) == 1
-        assert logs[0].status == "failed"
+        assert logs[0].status == "pending"
         assert logs[0].channel == "telegram"
-        assert "Simulated Telegram delivery failure" in logs[0].error_message
+        assert logs[0].error_message is None
 
 @pytest.mark.asyncio
 async def test_multi_user_notification_isolation(
@@ -371,13 +371,13 @@ async def test_multi_user_notification_isolation(
     assert result["locations_checked"] == 1
     assert result["alerts_detected"] == 1
     assert result["alerts_saved"] == 1
-    assert result["notifications_sent"] == 1
-    assert result["notifications_failed"] == 0
+    assert result["notifications_queued"] == 1
+    assert result["notifications_skipped"] == 0
     assert result["errors"] == []
 
     # Only User A should receive notification
-    assert len(sent_messages) == 1
-    assert sent_messages[0]["chat_id"] == 987654321
+    assert len(sent_messages) == 0
+    # Telegram delivery is handled by the independent worker.
 
     with Session(test_engine) as session:
         logs = session.scalars(
@@ -387,5 +387,5 @@ async def test_multi_user_notification_isolation(
         assert len(logs) == 1
         assert logs[0].user_id == setup_test_data["user_id"]
         assert logs[0].user_id != user_b_id
-        assert logs[0].status == "sent"
+        assert logs[0].status == "pending"
 

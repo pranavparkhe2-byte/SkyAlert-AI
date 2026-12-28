@@ -92,23 +92,22 @@ async def test_morning_forecast_respects_each_user_time(monkeypatch):
 
     captured = {}
 
-    async def mock_delivery(
+    def mock_delivery(
         location_id,
         morning_forecast_log_id,
         message,
         eligible_user_ids,
     ):
-        captured["eligible_user_ids"] = eligible_user_ids
+        captured["eligible_user_ids"] = set(eligible_user_ids)
         return {
             "eligible_users": len(eligible_user_ids),
-            "sent": 0,
-            "failed": 0,
+            "queued": len(eligible_user_ids),
             "skipped": 0,
         }
 
     monkeypatch.setattr(
         service,
-        "deliver_morning_forecast_to_subscribers",
+        "queue_morning_forecast_notifications",
         mock_delivery,
     )
 
@@ -210,7 +209,7 @@ async def test_later_user_reuses_existing_daily_forecast(monkeypatch):
 
     delivery_calls = []
 
-    async def mock_delivery(
+    def mock_delivery(
         location_id,
         morning_forecast_log_id,
         message,
@@ -222,14 +221,13 @@ async def test_later_user_reuses_existing_daily_forecast(monkeypatch):
         })
         return {
             "eligible_users": len(eligible_user_ids),
-            "sent": len(eligible_user_ids),
-            "failed": 0,
+            "queued": len(eligible_user_ids),
             "skipped": 0,
         }
 
     monkeypatch.setattr(
         service,
-        "deliver_morning_forecast_to_subscribers",
+        "queue_morning_forecast_notifications",
         mock_delivery,
     )
 

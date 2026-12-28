@@ -80,8 +80,11 @@ def create_notification_if_missing(
             )
         )
 
-        session.execute(statement)
+        result = session.execute(statement.returning(NotificationLog.id))
+        notification_id = result.scalar_one_or_none()
         session.commit()
+
+    return notification_id
 
 
 def claim_notification(user_id: int, alert_id: int):
@@ -246,6 +249,92 @@ async def deliver_to_one_subscriber(
     return "failed"
 
 
+def queue_alert_notifications(
+    location_id: int,
+    alert_id: int,
+    alert_type: str,
+    message: str,
+    eligible_user_ids: set[int],
+):
+    """
+    Persist eligible alert notifications without sending Telegram messages.
+    """
+    summary = {
+        "eligible_users": 0,
+        "queued": 0,
+        "skipped": 0,
+    }
+
+    if not eligible_user_ids:
+        return summary
+
+    with Session(engine) as session:
+        recipients = session.execute(
+            select(
+                TelegramUser.user_id,
+                NotificationPreference,
+            )
+            .join(
+                UserLocation,
+                UserLocation.user_id == TelegramUser.user_id,
+            )
+            .join(
+                NotificationPreference,
+                NotificationPreference.user_id == TelegramUser.user_id,
+            )
+            .where(
+                UserLocation.location_id == location_id,
+                UserLocation.is_active.is_(True),
+                TelegramUser.is_active.is_(True),
+                TelegramUser.user_id.in_(eligible_user_ids),
+            )
+        ).all()
+
+        eligible_recipients = []
+
+        for user_id, preferences in recipients:
+            preference_data = {
+                "rain_alerts": preferences.rain_alerts,
+                "temperature_alerts": preferences.temperature_alerts,
+                "severe_weather_alerts": preferences.severe_weather_alerts,
+                "humidity_alerts": preferences.humidity_alerts,
+                "wind_alerts": preferences.wind_alerts,
+            }
+
+            if is_alert_enabled(alert_type, preference_data):
+                eligible_recipients.append(user_id)
+
+        summary["eligible_users"] = len(eligible_recipients)
+
+        for user_id in eligible_recipients:
+            statement = (
+                pg_insert(NotificationLog)
+                .values(
+                    user_id=user_id,
+                    alert_id=alert_id,
+                    channel="telegram",
+                    status="pending",
+                    message=message,
+                    attempts=0,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=["user_id", "alert_id", "channel"]
+                )
+                .returning(NotificationLog.id)
+            )
+
+            notification_id = session.execute(statement).scalar_one_or_none()
+
+            if notification_id is not None:
+                summary["queued"] += 1
+            else:
+                summary["skipped"] += 1
+
+        session.commit()
+
+    return summary
+
+
 async def deliver_alert_to_subscribers(
     location_id: int,
     alert_id: int,
@@ -359,8 +448,11 @@ def create_morning_notification_if_missing(
             )
         )
 
-        session.execute(statement)
+        result = session.execute(statement.returning(NotificationLog.id))
+        notification_id = result.scalar_one_or_none()
         session.commit()
+
+    return notification_id
 
 
 def claim_morning_notification(
@@ -540,6 +632,83 @@ async def deliver_morning_forecast_to_one_subscriber(
             await asyncio.sleep(RETRY_DELAYS[claimed_attempt - 1])
 
     return "failed"
+
+
+def queue_morning_forecast_notifications(
+    location_id: int,
+    morning_forecast_log_id: int,
+    message: str,
+    eligible_user_ids: set[int],
+):
+    """
+    Persist eligible morning forecasts without sending Telegram messages.
+    """
+    summary = {
+        "eligible_users": 0,
+        "queued": 0,
+        "skipped": 0,
+    }
+
+    if not eligible_user_ids:
+        return summary
+
+    with Session(engine) as session:
+        recipients = session.execute(
+            select(TelegramUser.user_id)
+            .join(
+                UserLocation,
+                UserLocation.user_id == TelegramUser.user_id,
+            )
+            .join(
+                NotificationPreference,
+                NotificationPreference.user_id == TelegramUser.user_id,
+            )
+            .where(
+                UserLocation.location_id == location_id,
+                UserLocation.is_active.is_(True),
+                TelegramUser.is_active.is_(True),
+                TelegramUser.user_id.in_(eligible_user_ids),
+                NotificationPreference.morning_forecast.is_(True),
+            )
+        ).scalars().all()
+
+        summary["eligible_users"] = len(recipients)
+
+        for user_id in recipients:
+            statement = (
+                pg_insert(NotificationLog)
+                .values(
+                    user_id=user_id,
+                    alert_id=None,
+                    morning_forecast_log_id=morning_forecast_log_id,
+                    channel="telegram",
+                    status="pending",
+                    message=message,
+                    attempts=0,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[
+                        "user_id",
+                        "morning_forecast_log_id",
+                        "channel",
+                    ],
+                    index_where=text(
+                        "morning_forecast_log_id IS NOT NULL"
+                    ),
+                )
+                .returning(NotificationLog.id)
+            )
+
+            notification_id = session.execute(statement).scalar_one_or_none()
+
+            if notification_id is not None:
+                summary["queued"] += 1
+            else:
+                summary["skipped"] += 1
+
+        session.commit()
+
+    return summary
 
 
 async def deliver_morning_forecast_to_subscribers(

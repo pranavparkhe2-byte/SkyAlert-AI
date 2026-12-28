@@ -1,6 +1,6 @@
-from datetime import datetime, timedelta, timezone
+﻿from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select, distinct
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.connection import engine
@@ -14,7 +14,7 @@ from app.database.models import (
 from app.services.weather_service import get_weather
 from app.alerts.alert_engine import evaluate_personalized_weather_alerts
 from app.services.notification_preference_service import serialize_preferences
-from app.services.telegram_notification_service import deliver_alert_to_subscribers
+from app.services.telegram_notification_service import queue_alert_notifications
 
 
 async def run_weather_monitoring(dry_run: bool = True):
@@ -46,8 +46,7 @@ async def run_weather_monitoring(dry_run: bool = True):
         "locations_checked": 0,
         "alerts_detected": 0,
         "alerts_saved": 0,
-        "notifications_sent": 0,
-        "notifications_failed": 0,
+        "notifications_queued": 0,
         "notifications_skipped": 0,
         "dry_run": dry_run,
         "errors": [],
@@ -154,17 +153,16 @@ async def run_weather_monitoring(dry_run: bool = True):
                 if dry_run or not eligible_user_ids:
                     continue
 
-                delivery = await deliver_alert_to_subscribers(
+                queued = queue_alert_notifications(
                     location_id=location["id"],
                     alert_id=alert_id,
                     alert_type=alert_type,
                     message=alert["message"],
-                    eligible_user_ids=eligible_user_ids,
+                    eligible_user_ids=list(eligible_user_ids),
                 )
 
-                summary["notifications_sent"] += delivery["sent"]
-                summary["notifications_failed"] += delivery["failed"]
-                summary["notifications_skipped"] += delivery["skipped"]
+                summary["notifications_queued"] += queued["queued"]
+                summary["notifications_skipped"] += queued["skipped"]
 
         except Exception as error:
             summary["errors"].append({
@@ -173,5 +171,3 @@ async def run_weather_monitoring(dry_run: bool = True):
             })
 
     return summary
-
-

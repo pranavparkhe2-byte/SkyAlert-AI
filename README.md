@@ -90,6 +90,7 @@ app/
 |-- database/     # Database models and connection
 |-- services/     # Weather, monitoring and notification services
 |-- scheduler/    # Scheduled background jobs
+|-- workers/      # Notification retry worker and runner
 |-- integrations/ # Telegram integration
 alembic/          # Database migrations
 test_*.py         # Automated test files
@@ -174,7 +175,7 @@ pip install -r requirements-dev.txt
 
 Run the verified automated regression suite using the project test files.
 
-**Latest verified result:** 106 tests passed.
+**Latest verified result:** 156 tests passed.
 
 ## Roadmap
 - [x] Core FastAPI backend
@@ -205,3 +206,18 @@ SkyAlert AI is under active development. Features and architecture may evolve as
 
 
 
+## Background Processes
+
+Run these processes in separate terminals from the project root.
+
+### Scheduler
+```powershell
+python -m app.scheduler.scheduler_runner
+```
+
+### Notification Retry Worker
+```powershell
+python -m app.workers.notification_worker_runner
+```
+
+Note: The notification worker can send real Telegram messages.

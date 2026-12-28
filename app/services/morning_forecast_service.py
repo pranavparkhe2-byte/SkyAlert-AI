@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timezone
+﻿from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -9,7 +9,6 @@ from app.database.connection import engine
 from app.database.models import (
     MonitoredLocation,
     MorningForecastLog,
-    NotificationLog,
     NotificationPreference,
     TelegramUser,
     UserLocation,
@@ -17,7 +16,7 @@ from app.database.models import (
 from app.services.weather_service import get_weather
 from app.services.weather_formatter import format_forecast
 from app.services.telegram_notification_service import (
-    deliver_morning_forecast_to_subscribers,
+    queue_morning_forecast_notifications,
 )
 
 
@@ -50,8 +49,7 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
         "not_due": 0,
         "telegram": {
             "eligible_users": 0,
-            "sent": 0,
-            "failed": 0,
+            "queued": 0,
             "skipped": 0,
         },
         "errors": [],
@@ -171,15 +169,16 @@ async def run_morning_forecasts(force: bool = False, dry_run: bool = False):
                 summary["forecasts_generated"] += 1
 
             if not dry_run and due_user_ids and forecast_log_id is not None:
-                delivery_summary = await deliver_morning_forecast_to_subscribers(
+                queue_summary = queue_morning_forecast_notifications(
                     location_id=location["id"],
                     morning_forecast_log_id=forecast_log_id,
                     message=message,
-                    eligible_user_ids=due_user_ids,
+                    eligible_user_ids=list(due_user_ids),
                 )
 
-                for key in summary["telegram"]:
-                    summary["telegram"][key] += delivery_summary.get(key, 0)
+                summary["telegram"]["eligible_users"] += queue_summary["eligible_users"]
+                summary["telegram"]["queued"] += queue_summary["queued"]
+                summary["telegram"]["skipped"] += queue_summary["skipped"]
 
         except Exception as error:
             summary["errors"].append({

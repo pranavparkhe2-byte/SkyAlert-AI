@@ -53,7 +53,7 @@ async def test_monitoring_with_no_subscribed_locations(test_db):
     assert result["locations_checked"] == 0
     assert result["alerts_detected"] == 0
     assert result["alerts_saved"] == 0
-    assert result["notifications_sent"] == 0
+    assert result["notifications_queued"] == 0
     assert result["dry_run"] is True
     assert result["errors"] == []
 
@@ -170,7 +170,7 @@ async def test_monitoring_dry_run_does_not_send_notifications(
     )
     monkeypatch.setattr(
         monitoring_service,
-        "deliver_alert_to_subscribers",
+        "queue_alert_notifications",
         fake_delivery,
     )
 
@@ -179,7 +179,7 @@ async def test_monitoring_dry_run_does_not_send_notifications(
     assert result["locations_checked"] == 1
     assert result["alerts_detected"] == 1
     assert result["alerts_saved"] == 1
-    assert result["notifications_sent"] == 0
+    assert result["notifications_queued"] == 0
     assert result["errors"] == []
 
 
@@ -409,9 +409,9 @@ async def test_monitoring_delivers_only_to_eligible_linked_users(
 
     delivery_calls = []
 
-    async def fake_delivery(**kwargs):
+    def fake_delivery(**kwargs):
         delivery_calls.append(kwargs)
-        return {"sent": 1, "failed": 0, "skipped": 0}
+        return {"queued": 1, "skipped": 0}
 
     monkeypatch.setattr(monitoring_service, "get_weather", fake_get_weather)
     monkeypatch.setattr(
@@ -421,16 +421,16 @@ async def test_monitoring_delivers_only_to_eligible_linked_users(
     )
     monkeypatch.setattr(
         monitoring_service,
-        "deliver_alert_to_subscribers",
+        "queue_alert_notifications",
         fake_delivery,
     )
 
     result = await monitoring_service.run_weather_monitoring(dry_run=False)
 
     assert len(delivery_calls) == 1
-    assert delivery_calls[0]["eligible_user_ids"] == {1}
-    assert result["notifications_sent"] == 1
-    assert result["notifications_failed"] == 0
+    assert delivery_calls[0]["eligible_user_ids"] == [1]
+    assert result["notifications_queued"] == 1
+    assert result["notifications_skipped"] == 0
     assert result["errors"] == []
 
 @pytest.mark.asyncio
@@ -486,7 +486,7 @@ async def test_monitoring_skips_unlinked_telegram_users(test_db, monkeypatch):
     )
     monkeypatch.setattr(
         monitoring_service,
-        "deliver_alert_to_subscribers",
+        "queue_alert_notifications",
         fake_delivery,
     )
 
@@ -495,7 +495,7 @@ async def test_monitoring_skips_unlinked_telegram_users(test_db, monkeypatch):
     assert delivery_calls == []
     assert result["alerts_detected"] == 1
     assert result["alerts_saved"] == 1
-    assert result["notifications_sent"] == 0
+    assert result["notifications_queued"] == 0
     assert result["errors"] == []
 
 @pytest.mark.asyncio
@@ -558,7 +558,7 @@ async def test_monitoring_skips_inactive_telegram_accounts(test_db, monkeypatch)
     )
     monkeypatch.setattr(
         monitoring_service,
-        "deliver_alert_to_subscribers",
+        "queue_alert_notifications",
         fake_delivery,
     )
 
@@ -566,7 +566,7 @@ async def test_monitoring_skips_inactive_telegram_accounts(test_db, monkeypatch)
 
     assert delivery_calls == []
     assert result["alerts_detected"] == 1
-    assert result["notifications_sent"] == 0
+    assert result["notifications_queued"] == 0
     assert result["errors"] == []
 
 @pytest.mark.asyncio
@@ -633,7 +633,7 @@ async def test_monitoring_respects_disabled_temperature_alerts(
     )
     monkeypatch.setattr(
         monitoring_service,
-        "deliver_alert_to_subscribers",
+        "queue_alert_notifications",
         fake_delivery,
     )
 
@@ -641,5 +641,5 @@ async def test_monitoring_respects_disabled_temperature_alerts(
 
     assert delivery_calls == []
     assert result["alerts_detected"] == 0
-    assert result["notifications_sent"] == 0
+    assert result["notifications_queued"] == 0
     assert result["errors"] == []
